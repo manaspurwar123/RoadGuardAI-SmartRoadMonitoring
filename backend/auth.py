@@ -22,6 +22,10 @@ JWT_ALGORITHM = "HS256"
 TOKEN_EXPIRE_MINUTES = 60
 
 
+# ==========================================
+# INITIALIZE DATABASE AND ADMIN ACCOUNT
+# ==========================================
+
 def init_auth_db():
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute("""
@@ -32,13 +36,55 @@ def init_auth_db():
             )
         """)
 
+        username = os.getenv(
+            "ROADGUARD_ADMIN_USERNAME", ""
+        ).strip()
+
+        password = os.getenv(
+            "ROADGUARD_ADMIN_PASSWORD", ""
+        )
+
+        if not username and not password:
+            return
+
+        if not username or len(password) < 12:
+            raise RuntimeError(
+                "Invalid admin environment configuration"
+            )
+
+        admin = conn.execute(
+            "SELECT password_hash FROM admins WHERE username = ?",
+            (username,)
+        ).fetchone()
+
+        if admin and password_hash.verify(password, admin[0]):
+            print("Admin account already configured")
+            return
+
+        hashed = password_hash.hash(password)
+
+        conn.execute("""
+            INSERT INTO admins (username, password_hash)
+            VALUES (?, ?)
+            ON CONFLICT(username)
+            DO UPDATE SET password_hash = excluded.password_hash
+        """, (username, hashed))
+
+        print("Admin account configured successfully")
+
+
+# ==========================================
+# CREATE ADMIN
+# ==========================================
 
 def create_admin(username, password):
     if not username.strip():
         raise ValueError("Username cannot be empty")
 
     if len(password) < 12:
-        raise ValueError("Password must contain at least 12 characters")
+        raise ValueError(
+            "Password must contain at least 12 characters"
+        )
 
     hashed = password_hash.hash(password)
 
@@ -48,6 +94,10 @@ def create_admin(username, password):
             (username.strip(), hashed)
         )
 
+
+# ==========================================
+# AUTHENTICATE ADMIN
+# ==========================================
 
 def authenticate_admin(username, password):
     with sqlite3.connect(DB_PATH) as conn:
@@ -69,6 +119,10 @@ def authenticate_admin(username, password):
 
     return dict(admin)
 
+
+# ==========================================
+# CREATE JWT TOKEN
+# ==========================================
 
 def create_access_token(username):
     if not JWT_SECRET:
@@ -92,6 +146,10 @@ def create_access_token(username):
         algorithm=JWT_ALGORITHM
     )
 
+
+# ==========================================
+# PROTECT ADMIN ROUTES
+# ==========================================
 
 def require_admin(
     credentials: HTTPAuthorizationCredentials = Depends(
